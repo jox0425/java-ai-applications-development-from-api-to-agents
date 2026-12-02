@@ -1,17 +1,15 @@
 package t11.mcp.auth.agent;
 
-import com.openai.models.chat.completions.ChatCompletionMessageParam;
-import com.openai.models.chat.completions.ChatCompletionUserMessageParam;
-import commons.Constants;
-import io.modelcontextprotocol.spec.McpSchema;
-import t11.mcp.auth.agent.clients.ApiKeyMcpClient;
-import t11.mcp.auth.agent.clients.BaseMcpClient;
-import t11.mcp.auth.agent.clients.OAuthMcpClient;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
+
+import com.openai.models.chat.completions.ChatCompletionMessageParam;
+import com.openai.models.chat.completions.ChatCompletionUserMessageParam;
+import commons.Constants;
+import t11.mcp.auth.agent.clients.ApiKeyMcpClient;
+import t11.mcp.auth.agent.clients.BaseMcpClient;
 
 public class App {
 
@@ -22,8 +20,8 @@ public class App {
         //TODO:
         // - Part 1: uncomment `ApiKeyMcpClient` (port 8007) and comment out the OAuth line
         // - Part 2: uncomment `OAuthMcpClient` (port 8008) and comment out the API key line
-        BaseMcpClient mcpClient = null;
-//        mcpClient = new ApiKeyMcpClient("http://localhost:8007/mcp", MCP_API_KEY);
+        // BaseMcpClient mcpClient = null;
+        BaseMcpClient mcpClient = new ApiKeyMcpClient("http://localhost:8007/mcp", MCP_API_KEY);
 //        mcpClient = new OAuthMcpClient("http://localhost:8008/mcp");
 
         try (mcpClient) {
@@ -40,10 +38,10 @@ public class App {
             List<ChatCompletionMessageParam> messages = new ArrayList<>();
 
             Agent agent = new Agent(
-                    Constants.OPENAI_API_KEY,
-                    Constants.GPT_5_4,
-                    tools,
-                    mcpClient
+                Constants.OPENAI_API_KEY,
+                Constants.GPT_5_4,
+                tools,
+                mcpClient
             );
 
             System.out.println("\nMCP-based Agent is ready! Type your query or 'exit' to exit.");
@@ -59,7 +57,7 @@ public class App {
                 }
 
                 messages.add(ChatCompletionMessageParam.ofUser(
-                        ChatCompletionUserMessageParam.builder().content(userInput).build()
+                    ChatCompletionUserMessageParam.builder().content(userInput).build()
                 ));
 
                 ChatCompletionMessageParam aiMessage = agent.getCompletion(messages);

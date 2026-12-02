@@ -23,6 +23,6 @@ public class ApiKeyMcpClient extends BaseMcpClient {
     protected Consumer<HttpRequest.Builder> requestCustomizer() {
         //TODO:
         // - Return a lambda that adds the "X-API-Key" header with `apiKey` to each request builder
-        throw new TaskNotImplementedException();
+        return builder -> builder.header("X-API-Key", apiKey);
     }
 }
