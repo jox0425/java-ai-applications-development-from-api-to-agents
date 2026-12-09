@@ -68,6 +68,9 @@ public class AnthropicApp {
         // - Call getOrCreateSkill (choose STYLE_SKILL or CALCULATOR_SKILL dir/title to test)
         // - Call chat with the skill_id
         // - Call deleteSkills to clean up after the session
+        var skill_id = getOrCreateSkill(CALCULATOR_SKILL_TITLE, BASE_SKILLS_DIR.resolve(CALCULATOR_SKILL_TITLE));
+        chat(skill_id);
+        deleteSkills();
     }
 
     // ── Skill management ────────────────────────────────────────────────────
@@ -77,14 +80,52 @@ public class AnthropicApp {
         // - List all custom skills using the beta skills API (source="custom", betas=[SKILLS_VERSION])
         // - If a skill with matching displayTitle already exists, print its info and return its ID
         // - Otherwise call createSkill to upload a new skill and return its ID
-        throw new commons.exceptions.TaskNotImplementedException();
+        var listParams = SkillListParams.builder()
+            .source("custom")
+            .addBeta(AnthropicBeta.of(SKILLS_VERSION))
+            .build();
+
+        List<SkillListResponse> skills = client.beta().skills().list(listParams).data();
+
+        System.out.println("\n--- LIST SKILLS RESPONSE ---");
+        System.out.println(pretty(skills));
+        System.out.println("----------------------------\n");
+
+        for (SkillListResponse skill : skills) {
+            if (title.equals(skill.displayTitle().orElse(null))) {
+                System.out.println("Skill already exists: " + skill.id()
+                    + " (latest version: " + skill.latestVersion().orElse("?") + ")");
+                return skill.id();
+            }
+        }
+
+        return createSkill(title, skillDir);
     }
 
     private String createSkill(String title, Path skillDir) throws Exception {
         //TODO:
         // - Build SkillCreateParams with the title, beta header, and all files from skillDir
         // - Call client.beta().skills().create() and return the new skill ID
-        throw new commons.exceptions.TaskNotImplementedException();
+        var paramsBuilder = SkillCreateParams.builder()
+            .displayTitle(title)
+            .addBeta(AnthropicBeta.of(SKILLS_VERSION));
+
+        try (Stream<Path> paths = Files.walk(skillDir)) {
+            paths.filter(Files::isRegularFile).forEach(paramsBuilder::addFile);
+        }
+
+        System.out.println("\n--- CREATE SKILL REQUEST ---");
+        System.out.println(pretty(Map.of("display_title", title, "skill_dir", skillDir.toString())));
+        System.out.println("----------------------------\n");
+
+        SkillCreateResponse response = client.beta().skills().create(paramsBuilder.build());
+
+        System.out.println("\n--- CREATE SKILL RESPONSE ---");
+        System.out.println(pretty(response));
+        System.out.println("-----------------------------\n");
+
+        System.out.println("Skill uploaded: " + response.id());
+        return response.id();
     }
 
     private void deleteSkills() throws Exception {
@@ -92,6 +133,39 @@ public class AnthropicApp {
         // - List all custom skills
         // - For each skill, list all its versions and delete each one using client.beta().skills().versions().delete()
         // - Then delete the skill itself using client.beta().skills().delete()
+        var listParams = SkillListParams.builder()
+            .source("custom")
+            .addBeta(AnthropicBeta.of(SKILLS_VERSION))
+            .build();
+
+        for (SkillListResponse skill : client.beta().skills().list(listParams).data()) {
+            String skillId = skill.id();
+            String title = skill.displayTitle().orElse("unknown");
+
+            List<VersionListResponse> versions = client.beta().skills().versions().list(
+                VersionListParams.builder()
+                    .skillId(skillId)
+                    .addBeta(AnthropicBeta.of(SKILLS_VERSION))
+                    .build()
+            ).data();
+
+            for (VersionListResponse version : versions) {
+                client.beta().skills().versions().delete(
+                    VersionDeleteParams.builder()
+                        .skillId(skillId)
+                        .version(version.version())
+                        .addBeta(AnthropicBeta.of(SKILLS_VERSION))
+                        .build());
+                System.out.println("Deleted version " + version.version() + " of " + title);
+            }
+
+            client.beta().skills().delete(
+                SkillDeleteParams.builder()
+                    .skillId(skillId)
+                    .addBeta(AnthropicBeta.of(SKILLS_VERSION))
+                    .build());
+            System.out.println("Deleted skill " + title);
+        }
     }
 
     // ── Chat loop ────────────────────────────────────────────────────────────
@@ -105,6 +179,78 @@ public class AnthropicApp {
         // - Call client.beta().messages().create()
         // - Print the assistant reply and update containerId if present in the response
         // - Append assistant message to history for the next turn
+        List<Map<String, Object>> messages = new ArrayList<>();
+        String containerId = null;
+
+        System.out.println("\nStyle Guide Agent is ready. Ask it to write, rewrite, or review any text.");
+        System.out.println("Type 'exit' to quit.\n");
+
+        var scanner = new java.util.Scanner(System.in);
+        while (true) {
+            System.out.print("You: ");
+            String userInput = scanner.nextLine().strip();
+            if ("exit".equalsIgnoreCase(userInput)) break;
+
+            messages.add(Map.of("role", "user", "content", userInput));
+
+            // Pretty-print the logical request payload
+            Map<String, Object> containerMap = new HashMap<>();
+            containerMap.put("skills", List.of(Map.of(
+                "type", "custom", "skill_id", skillId, "version", "latest")));
+            if (containerId != null) containerMap.put("id", containerId);
+
+            Map<String, Object> requestPayload = Map.of(
+                "model", Constants.CLAUDE_SONNET_4_5,
+                "max_tokens", 4096,
+                "messages", messages,
+                "container", containerMap,
+                "betas", List.of(CODE_EXEC_VERSION, SKILLS_VERSION),
+                "tools", List.of(Map.of("type", "code_execution_20250825", "name", "code_execution"))
+            );
+
+            System.out.println("\n--- REQUEST ---");
+            System.out.println(pretty(requestPayload));
+            System.out.println("---------------\n");
+
+            // Build the typed SDK container params
+            var containerBuilder = BetaContainerParams.builder()
+                .addSkill(BetaSkillParams.builder()
+                    .skillId(skillId)
+                    .type(BetaSkillParams.Type.CUSTOM)
+                    .version("latest")
+                    .build());
+            if (containerId != null) containerBuilder.id(containerId);
+
+            // Convert accumulated messages (raw maps) to typed BetaMessageParam list via JSON
+            List<BetaMessageParam> messageParams = mapper.readValue(
+                mapper.writeValueAsString(messages), new TypeReference<>() {});
+
+            var createParams = MessageCreateParams.builder()
+                .model(Model.CLAUDE_SONNET_4_6)
+                .maxTokens(4096)
+                .messages(messageParams)
+                .container(containerBuilder.build())
+                .addTool(BetaCodeExecutionTool20250825.builder().build())
+                .addBeta(AnthropicBeta.of(CODE_EXEC_VERSION))
+                .addBeta(AnthropicBeta.of(SKILLS_VERSION))
+                .build();
+
+            BetaMessage response = client.beta().messages().create(createParams);
+
+            System.out.println("\n--- RESPONSE ---");
+            System.out.println(pretty(response));
+            System.out.println("----------------\n");
+
+            // Persist container id for subsequent turns
+            if (response.container().isPresent()) {
+                containerId = response.container().get().id();
+            }
+
+            // Append assistant message as raw JSON so it round-trips correctly next turn
+            Object responseContent = mapper.readValue(
+                mapper.writeValueAsString(response.content()), Object.class);
+            messages.add(Map.of("role", "assistant", "content", responseContent));
+        }
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
