@@ -1,29 +1,41 @@
 ---
 name: calculator
 description: >
-    # TODO:
-    # Write a 2-3 sentence description of what this skill does and when the agent should use it.
-    # Cover: what types of calculations it handles, what operations are supported,
-    # and what user requests should trigger this skill (e.g. calculate, compute, evaluate, solve, etc.).
+    This skill allows the agent to perform mathematical calculations, including arithmetic operations, exponentiation, trigonometric functions, and more. The agent should use this skill when it encounters user requests that involve calculating expressions, evaluating mathematical formulas, or solving numerical problems. The following operations are supported: addition, subtraction, multiplication, division, exponentiation, square roots, floor division, modulo operations, trigonometric functions (sine, cosine, tangent), and mathematical constants (like pi and e).
 ---
 
 # Calculator Skill
 
-<!--
-TODO: Fill in this SKILL.md with instructions telling the AI agent how to use the calculator skill.
-The script is already implemented at scripts/calculate.py — study it to understand what it does.
-
-Your SKILL.md should include the following sections:
+The calculator skill enables the agent to perform a wide range of mathematical calculations. It can handle basic arithmetic operations, exponentiation, square roots, floor division, modulo operations, and trigonometric functions. The skill is designed to be used when the agent encounters user requests that involve calculating expressions, evaluating mathematical formulas, or solving numerical problems.
 
 ## Quick Start
-Provide the shell command to run the script.
-Hint: the script takes an expression as a command-line argument:
+The script takes an expression as a command-line argument:
   python /skills/calculator/scripts/calculate.py "<expression>"
 
+The following is an example of how to use the calculator skill:
+
+```
+python /skills/calculator/scripts/calculate.py "2^10"
+```
+
 ## Supported Operations
-List all supported operations (read calculate.py to discover them):
-Arithmetic, Power / exponentiation, Square, Floor division and modulo operators, Trigonometric functions, Mathematical constants, Grouping with parentheses
+The following operations are supported:
+- Addition: `+`
+- Subtraction: `-`
+- Multiplication: `*`
+- Division: `/`
+- Exponentiation: `^`
+- Square root: `sqrt()`
+- Floor division: `//`
+- Modulo: `%`
+- Trigonometric functions: `sin()`, `cos()`, `tan()`
+- Mathematical constants: `pi`, `e`
+- Grouping with parentheses: `()`
 
 ## Workflow
-Step-by-step instructions for the agent
--->
+1. When the agent receives a user request that involves a mathematical calculation, it should first parse the request to identify the mathematical expression.
+2. The agent should then construct a command to call the calculator script with the identified expression.
+3. The agent should execute the command and capture the output.
+4. The agent should return the result to the user in a clear and concise manner.
+5. If the user request is ambiguous or unclear, the agent should ask for clarification before proceeding with the calculation.
+6. If the calculation results in an error (e.g., division by zero, invalid expression), the agent should inform the user of the error and provide guidance on how to correct it.

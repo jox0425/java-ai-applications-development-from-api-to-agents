@@ -58,8 +58,8 @@ public class OpenAiApp {
 
     public OpenAiApp() {
         this.openAIClient = OpenAIOkHttpClient.builder()
-                .apiKey(Constants.OPENAI_API_KEY)
-                .build();
+            .apiKey(Constants.OPENAI_API_KEY)
+            .build();
     }
 
     public static void main(String[] args) throws Exception {
@@ -67,66 +67,154 @@ public class OpenAiApp {
     }
 
     private void run() throws Exception {
-        //TODO:
-        // - Call getOrCreateSkill (choose CALCULATOR or STYLE skill dir/name to test)
-        // - Call chat with the skill_id
-        // - Call deleteSkills to clean up after the session
+        String skillId = getOrCreateSkill(STYLE_SKILL_NAME, STYLE_SKILL_DIR);
+        chat(skillId);
+        deleteSkills();
     }
 
     // ── Skill management (raw HTTP — Skills API not yet in Java SDK) ─────────
 
     private String getOrCreateSkill(String skillName, Path skillDir) throws Exception {
-        //TODO:
-        // - List existing skills using raw HTTP (GET /v1/skills)
-        // - Return the ID if one with matching name already exists
-        // - Otherwise upload a new skill using createSkill() and return its ID
-        throw new commons.exceptions.TaskNotImplementedException();
+        List<Map<String, Object>> existing = listSkills();
+
+        System.out.println("\n--- LIST SKILLS RESPONSE ---");
+        System.out.println(pretty(existing));
+        System.out.println("----------------------------\n");
+
+        for (Map<String, Object> skill : existing) {
+            if (skillName.equals(skill.get("name"))) {
+                String id = (String) skill.get("id");
+                System.out.println("Skill already exists: " + id);
+                return id;
+            }
+        }
+
+        return createSkill(skillName, skillDir);
     }
 
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> listSkills() throws Exception {
-        //TODO:
-        // - Build an HttpRequest for GET /v1/skills with Authorization header
-        // - Call http.send() and parse the "data" array from the response body
-        throw new commons.exceptions.TaskNotImplementedException();
+        HttpRequest request = openaiRequest("GET", "/skills", null);
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        requireOk(response);
+        JsonNode body = mapper.readTree(response.body());
+        List<Map<String, Object>> skills = new ArrayList<>();
+        body.path("data").forEach(node -> skills.add(mapper.convertValue(node, Map.class)));
+        return skills;
     }
 
     private String createSkill(String skillName, Path skillDir) throws Exception {
-        //TODO:
-        // - Zip the skill directory using zipSkill()
-        // - Build a multipart/form-data body (POST /v1/skills) with the zip file
-        // - Call http.send() and return the new skill ID from the response
-        throw new commons.exceptions.TaskNotImplementedException();
+        byte[] zipBytes = zipSkill(skillDir);
+        String boundary = "----FormBoundary" + UUID.randomUUID().toString().replace("-", "");
+        byte[] multipartBody = buildMultipartBody(boundary, skillDir.getFileName().toString(), zipBytes);
+
+        System.out.println("\n--- CREATE SKILL REQUEST ---");
+        System.out.println(pretty(Map.of(
+            "name", skillName,
+            "skill_dir", skillDir.toString(),
+            "zip_size_bytes", zipBytes.length
+        )));
+        System.out.println("----------------------------\n");
+
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(URI.create(OPENAI_API + "/skills"))
+            .header("Authorization", "Bearer " + apiKey)
+            .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+            .POST(HttpRequest.BodyPublishers.ofByteArray(multipartBody))
+            .build();
+
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        requireOk(response);
+
+        System.out.println("\n--- CREATE SKILL RESPONSE ---");
+        System.out.println(pretty(mapper.readTree(response.body())));
+        System.out.println("-----------------------------\n");
+
+        String id = mapper.readTree(response.body()).path("id").asText();
+        System.out.println("Skill uploaded: " + id);
+        return id;
     }
 
     private void deleteSkills() throws Exception {
-        //TODO:
-        // - List all uploaded skills
-        // - For each skill, call DELETE /v1/skills/{id} and print confirmation
+        for (Map<String, Object> skill : listSkills()) {
+            String skillId = (String) skill.get("id");
+            String name = (String) skill.get("name");
+            HttpRequest request = openaiRequest("DELETE", "/skills/" + skillId, null);
+            http.send(request, HttpResponse.BodyHandlers.ofString());
+            System.out.println("Deleted skill " + name);
+        }
     }
 
     // ── Chat loop (OpenAI SDK Responses API) ─────────────────────────────────
 
     private void chat(String skillId) throws Exception {
-        //TODO:
-        // - Build a multi-turn chat loop (break on "exit")
-        // - Create a shell tool dict with "container_auto" environment referencing the skillId
-        // - Build ResponseCreateParams (model, input with user message, shell tool via additional body property)
-        // - If previousResponseId is set, include it in paramsBuilder.previousResponseId() to chain history
-        // - Call openAIClient.responses().create() and print response.output_text()
-        // - Save the new response.id() as previousResponseId for the next turn
+        String previousResponseId = null;
+
+        System.out.println("\nAgent is ready. Type your query or 'exit' to quit.\n");
+
+        var scanner = new Scanner(System.in);
+        while (true) {
+            System.out.print("You: ");
+            String userInput = scanner.nextLine().strip();
+            if ("exit".equalsIgnoreCase(userInput)) break;
+
+            // Build environment — reuse container on subsequent turns to preserve state
+            Map<String, Object> environment = Map.of(
+                "type", "container_auto",
+                "skills", List.of(Map.of("type", "skill_reference", "skill_id", skillId))
+            );
+            Map<String, Object> shellTool = Map.of("type", "shell", "environment", environment);
+
+            // Pretty-print logical request payload
+            Map<String, Object> requestPayload = new HashMap<>();
+            requestPayload.put("model", Constants.GPT_5_4);
+            requestPayload.put("input", List.of(Map.of("role", "user", "content", userInput)));
+            requestPayload.put("tools", List.of(shellTool));
+            if (previousResponseId != null) {
+                requestPayload.put("previous_response_id", previousResponseId);
+            }
+
+            System.out.println("\n--- REQUEST ---");
+            System.out.println(pretty(requestPayload));
+            System.out.println("---------------\n");
+
+            // Build the SDK request — inject shell tool via additional body property
+            // because the shell+environment type is not in the typed Tool union yet.
+            var paramsBuilder = ResponseCreateParams.builder()
+                .model(Constants.GPT_5_4)
+                .inputOfResponse(List.of(
+                    ResponseInputItem.ofEasyInputMessage(
+                        EasyInputMessage.builder()
+                            .role(EasyInputMessage.Role.USER)
+                            .content(userInput)
+                            .build()
+                    )
+                ))
+                .putAdditionalBodyProperty("tools", JsonValue.from(List.of(shellTool)));
+
+            if (previousResponseId != null) {
+                paramsBuilder.previousResponseId(previousResponseId);
+            }
+
+            Response response = openAIClient.responses().create(paramsBuilder.build());
+            previousResponseId = response.id();
+
+            System.out.println("\n--- RESPONSE ---");
+            System.out.println(pretty(response));
+            System.out.println("----------------\n");
+        }
     }
 
     // ── HTTP helpers (for Skills API) ─────────────────────────────────────────
 
     private HttpRequest openaiRequest(String method, String path, String jsonBody) {
         var builder = HttpRequest.newBuilder()
-                .uri(URI.create(OPENAI_API + path))
-                .header("Authorization", "Bearer " + apiKey);
+            .uri(URI.create(OPENAI_API + path))
+            .header("Authorization", "Bearer " + apiKey);
 
         if (jsonBody != null) {
             builder.header("Content-Type", "application/json")
-                    .method(method, HttpRequest.BodyPublishers.ofString(jsonBody));
+                .method(method, HttpRequest.BodyPublishers.ofString(jsonBody));
         } else {
             builder.method(method, HttpRequest.BodyPublishers.noBody());
         }
@@ -181,6 +269,6 @@ public class OpenAiApp {
     private String pretty(Object obj) throws Exception {
         if (obj instanceof String s) return s;
         return mapper.writerWithDefaultPrettyPrinter()
-                .writeValueAsString(mapper.readValue(mapper.writeValueAsString(obj), Object.class));
+            .writeValueAsString(mapper.readValue(mapper.writeValueAsString(obj), Object.class));
     }
 }
