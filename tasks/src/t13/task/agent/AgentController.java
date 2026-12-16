@@ -2,7 +2,6 @@ package t13.task.agent;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import commons.exceptions.TaskNotImplementedException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -32,14 +31,14 @@ public class AgentController {
         //TODO:
         // - Extract title from req (null-safe)
         // - Delegate to conversationManager.createConversation(title) and return the result
-        throw new TaskNotImplementedException();
+        return conversationManager.createConversation(req == null ? null : req.title());
     }
 
     @GetMapping("/conversations")
     public List<Map<String, Object>> listConversations() {
         //TODO:
         // - Delegate to conversationManager.listConversations() and return the result
-        throw new TaskNotImplementedException();
+        return conversationManager.listConversations();
     }
 
     @GetMapping("/conversations/{id}")
@@ -48,7 +47,11 @@ public class AgentController {
         // - Call conversationManager.getConversation(id)
         // - If null, return ResponseEntity.notFound().build()
         // - Otherwise return ResponseEntity.ok(conversation)
-        throw new TaskNotImplementedException();
+        Map<String, Object> conversation = conversationManager.getConversation(id);
+        if (conversation == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(conversation);
     }
 
     @DeleteMapping("/conversations/{id}")
@@ -57,7 +60,10 @@ public class AgentController {
         // - Call conversationManager.deleteConversation(id)
         // - If not deleted, return ResponseEntity.notFound().build()
         // - Otherwise return ResponseEntity.ok() with a success message Map
-        throw new TaskNotImplementedException();
+        if (!conversationManager.deleteConversation(id)) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(Map.of("message", "Conversation deleted successfully"));
     }
 
     @PostMapping("/conversations/{id}/chat")
@@ -74,6 +80,21 @@ public class AgentController {
         // - Otherwise:
         //   - Set content-type "application/json;charset=UTF-8"
         //   - Call conversationManager.chat(id, request.message()), serialize via mapper, write to response writer
+        if (conversationManager.getConversation(id) == null) {
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write(mapper.writeValueAsString(Map.of("error", "Conversation not found")));
+            return;
+        }
+        if (request.stream()) {
+            response.setContentType("text/event-stream;charset=UTF-8");
+            response.setHeader("Cache-Control", "no-cache");
+            response.setHeader("X-Accel-Buffering", "no");
+            conversationManager.streamChat(id, request.message(), response.getOutputStream());
+        } else {
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write(mapper.writeValueAsString(conversationManager.chat(id, request.message())));
+        }
     }
 
     public record CreateConversationRequest(String title) {}

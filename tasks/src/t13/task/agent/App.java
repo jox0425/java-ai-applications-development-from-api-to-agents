@@ -1,7 +1,6 @@
 package t13.task.agent;
 
 import commons.Constants;
-import commons.exceptions.TaskNotImplementedException;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.security.reactive.ReactiveSecurityAutoConfiguration;
@@ -14,6 +13,7 @@ import org.springframework.web.servlet.config.annotation.AsyncSupportConfigurer;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import t13.task.agent.clients.HttpMcpClient;
 import t13.task.agent.clients.StdioMcpClient;
+import t13.task.agent.models.McpToolModel;
 import t13.task.agent.models.SkillLoader;
 import t13.task.agent.models.SkillMetadata;
 import t13.task.agent.tools.BaseTool;
@@ -42,6 +42,17 @@ public class App {
         //   server.port=8011, spring.data.redis.host, spring.data.redis.port,
         //   spring.ai.mcp.server.enabled=false, spring.ai.mcp.client.enabled=false
         // - Run the application
+        String redisHost = System.getenv().getOrDefault("REDIS_HOST", "localhost");
+        String redisPort = System.getenv().getOrDefault("REDIS_PORT", "6379");
+        SpringApplication app = new SpringApplication(App.class);
+        app.setDefaultProperties(Map.of(
+                "server.port", "8011",
+                "spring.data.redis.host", redisHost,
+                "spring.data.redis.port", redisPort,
+                "spring.ai.mcp.server.enabled", "false",
+                "spring.ai.mcp.client.enabled", "false"
+        ));
+        app.run(args);
     }
 
     @Bean(destroyMethod = "close")
@@ -49,7 +60,10 @@ public class App {
         //TODO:
         // - Read UMS_MCP_URL env var (default "http://localhost:8005/mcp")
         // - Create new HttpMcpClient(url), call connect(), and return it
-        throw new TaskNotImplementedException();
+        String url = System.getenv().getOrDefault("UMS_MCP_URL", "http://localhost:8005/mcp");
+        HttpMcpClient client = new HttpMcpClient(url);
+        client.connect();
+        return client;
     }
 
     @Bean(destroyMethod = "close")
@@ -58,14 +72,16 @@ public class App {
         // - Create new StdioMcpClient with dockerImage "khshanovskyi/ddg-mcp-server:latest"
         //   (pass null for command, args, and env)
         // - Call connect() and return it
-        throw new TaskNotImplementedException();
+        StdioMcpClient client = new StdioMcpClient("khshanovskyi/ddg-mcp-server:latest", null, null, null);
+        client.connect();
+        return client;
     }
 
     @Bean
     public Guardrail guardrail() {
         //TODO:
         // - Return new Guardrail()
-        throw new TaskNotImplementedException();
+        return new Guardrail();
     }
 
     @Bean
@@ -76,7 +92,16 @@ public class App {
         // - For each McpToolModel from umsMcpClient.getMcpTools(), add new McpTool(umsMcpClient, t)
         // - For each McpToolModel from duckduckgoMcpClient.getMcpTools(), add new McpTool(duckduckgoMcpClient, t)
         // - Return new UmsAgent(Constants.OPENAI_API_KEY, Constants.GPT_5_4, tools, guardrail)
-        throw new TaskNotImplementedException();
+        Path skillsDir = skillsDir();
+        List<BaseTool> tools = new ArrayList<>();
+        tools.add(new ReadSkillTool(skillsDir));
+        for (McpToolModel t : umsMcpClient.getMcpTools()) {
+            tools.add(new McpTool(umsMcpClient, t));
+        }
+        for (McpToolModel t : duckduckgoMcpClient.getMcpTools()) {
+            tools.add(new McpTool(duckduckgoMcpClient, t));
+        }
+        return new UmsAgent(Constants.OPENAI_API_KEY, Constants.GPT_5_4, tools, guardrail);
     }
 
     @Bean
@@ -85,7 +110,9 @@ public class App {
         // - Load skills via SkillLoader.loadSkills(skillsDir())
         // - Build the system prompt via buildSystemPrompt(skills)
         // - Return new ConversationManager(umsAgent, redis, systemPrompt)
-        throw new TaskNotImplementedException();
+        List<SkillMetadata> skills = SkillLoader.loadSkills(skillsDir());
+        String systemPrompt = buildSystemPrompt(skills);
+        return new ConversationManager(umsAgent, redis, systemPrompt);
     }
 
     @Bean
@@ -107,7 +134,11 @@ public class App {
         //TODO:
         // - Read SKILLS_DIR env var; if non-null, return Path.of(env)
         // - Otherwise return Path.of("tasks/src/t13/task/_skills")
-        throw new TaskNotImplementedException();
+        String env = System.getenv("SKILLS_DIR");
+        if (env != null) {
+            return Path.of(env);
+        }
+        return Path.of("tasks/src/t13/task/_skills");
     }
 
     private static String buildSystemPrompt(List<SkillMetadata> skills) {
@@ -117,6 +148,37 @@ public class App {
         //   <metadata> (child elements per entry), and <allowed-tools> (space-joined list)
         // - Wrap the XML block in a system prompt template that instructs the agent to call
         //   read_skill with the skill's SKILL.md path before acting on any skill-related request
-        throw new TaskNotImplementedException();
+        StringBuilder xml = new StringBuilder("<available_skills>\n");
+        for (SkillMetadata skill : skills) {
+            xml.append("  <skill name=\"").append(skill.name()).append("\">\n");
+            xml.append("    <description>").append(skill.description()).append("</description>\n");
+            if (skill.license() != null) {
+                xml.append("    <license>").append(skill.license()).append("</license>\n");
+            }
+            if (skill.compatibility() != null) {
+                xml.append("    <compatibility>").append(skill.compatibility()).append("</compatibility>\n");
+            }
+            if (skill.metadata() != null && !skill.metadata().isEmpty()) {
+                xml.append("    <metadata>\n");
+                skill.metadata().forEach((k, v) ->
+                        xml.append("      <").append(k).append(">").append(v).append("</").append(k).append(">\n"));
+                xml.append("    </metadata>\n");
+            }
+            if (skill.allowedTools() != null && !skill.allowedTools().isEmpty()) {
+                xml.append("    <allowed-tools>").append(String.join(" ", skill.allowedTools())).append("</allowed-tools>\n");
+            }
+            xml.append("  </skill>\n");
+        }
+        xml.append("</available_skills>");
+
+        return """
+                You are the Users Management Agent. You help operators manage users and search the web through the tools you have.
+
+                You have access to skills. Before acting on any request related to a skill, call the `read_skill` tool \
+                with the path to that skill's SKILL.md (relative to the skills root, e.g. /ums-user-management/SKILL.md) \
+                and follow its instructions exactly.
+
+                %s
+                """.formatted(xml);
     }
 }

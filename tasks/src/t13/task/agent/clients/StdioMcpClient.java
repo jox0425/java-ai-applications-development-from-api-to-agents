@@ -12,7 +12,7 @@ import java.util.Map;
  * MCP client that communicates via stdio with a locally spawned process.
  *
  * Supports two launch modes:
- *   1. Docker image  — pass dockerImage="mcp/duckduckgo:latest"
+ *   1. Container image (run with Podman) — pass dockerImage="mcp/duckduckgo:latest"
  *   2. Local command — pass command="java", args=["-cp", "...", "MainClass"]
  *
  * Usage:
@@ -59,8 +59,8 @@ public class StdioMcpClient extends BaseMcpClient {
 
     private ServerParameters buildServerParameters() {
         if (dockerImage != null) {
-            return ServerParameters.builder("docker")
-                    .args("run", "--rm", "-i", dockerImage)
+            return ServerParameters.builder("podman")
+                    .args("run", "--rm", "-i", "--platform", "linux/amd64", dockerImage)
                     .env(env)
                     .build();
         }
@@ -72,8 +72,8 @@ public class StdioMcpClient extends BaseMcpClient {
 
     private String startupMessage() {
         if (dockerImage != null) {
-            return "Starting Docker container: " + dockerImage
-                    + "\nTo inspect: docker ps --filter 'ancestor=" + dockerImage + "'";
+            return "Starting Podman container: " + dockerImage
+                    + "\nTo inspect: podman ps --filter 'ancestor=" + dockerImage + "'";
         }
         return "Starting local stdio server: " + command + " " + String.join(" ", args);
     }

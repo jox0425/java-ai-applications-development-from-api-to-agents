@@ -38,6 +38,13 @@ public class Guardrail {
         // - If text is null, return null
         // - Apply each Pattern in PATTERNS via replaceAll() substituting matches with REDACTED
         // - Return the fully redacted text
-        throw new TaskNotImplementedException();
+        if (text == null) {
+            return null;
+        }
+        String result = text;
+        for (Pattern pattern : PATTERNS) {
+            result = pattern.matcher(result).replaceAll(REDACTED);
+        }
+        return result;
     }
 }

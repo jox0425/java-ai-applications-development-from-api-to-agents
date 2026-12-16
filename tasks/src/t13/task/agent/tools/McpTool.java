@@ -20,27 +20,27 @@ public class McpTool extends BaseTool {
     protected String executeInternal(Map<String, Object> arguments) {
         //TODO:
         // - Delegate to client.callTool() passing model.name() and arguments
-        throw new TaskNotImplementedException();
+        return client.callTool(model.name(), arguments);
     }
 
     @Override
     public String getName() {
         //TODO:
         // - Return model.name()
-        throw new TaskNotImplementedException();
+        return model.name();
     }
 
     @Override
     public String getDescription() {
         //TODO:
         // - Return model.description()
-        throw new TaskNotImplementedException();
+        return model.description();
     }
 
     @Override
     public Map<String, Object> getParameters() {
         //TODO:
         // - Return model.parameters()
-        throw new TaskNotImplementedException();
+        return model.parameters();
     }
 }
